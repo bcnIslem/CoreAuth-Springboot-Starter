@@ -1,0 +1,1557 @@
+# AI ENGINEERING & SECURITY REQUIREMENTS
+
+## 1. Project Objective
+
+Build a reusable, modular, production-ready authentication and authorization starter based on:
+
+* Java 21
+* Spring Boot 3.x
+* Spring Security 6.x
+* PostgreSQL
+* Spring Data JPA
+* Flyway
+* JWT
+* OAuth2 / OpenID Connect
+* Maven
+* Docker
+* JUnit 5
+* Testcontainers
+* OpenAPI
+
+The project must be designed as a reusable starter that can be integrated into multiple applications.
+
+This is NOT a tutorial project.
+
+All generated code must be suitable for production after environment-specific configuration and security review.
+
+---
+
+# 2. Core Principles
+
+Always prioritize:
+
+1. Security
+2. Correctness
+3. Maintainability
+4. Testability
+5. Scalability
+6. Performance
+7. Simplicity
+
+Follow:
+
+* SOLID
+* Clean Architecture
+* Separation of concerns
+* Dependency inversion
+* Fail-fast principles
+* Least privilege
+* Defense in depth
+* Secure-by-default configuration
+
+Never weaken security merely to simplify implementation.
+
+---
+
+# 3. Modular Architecture
+
+Every major feature must be independently configurable.
+
+Supported modules:
+
+* Authentication
+* Registration
+* Password reset
+* Email verification
+* Roles
+* Permissions
+* OAuth/social login
+* 2FA
+* User management
+* Session/refresh-token management
+* Audit logging
+
+Example:
+
+```yaml
+starter:
+  auth:
+    enabled: true
+
+  registration:
+    enabled: true
+
+  password-reset:
+    enabled: true
+
+  email-verification:
+    enabled: true
+
+  roles:
+    enabled: true
+
+  permissions:
+    enabled: true
+
+  oauth:
+    enabled: false
+
+  two-factor:
+    enabled: true
+
+  audit:
+    enabled: true
+```
+
+If a module is disabled:
+
+* Its endpoints must not be exposed.
+* Its services must not execute.
+* Its scheduled jobs must not execute.
+* Its database functionality must not be required by unrelated modules.
+* The application must still start successfully.
+
+Use Spring Boot conditional configuration such as:
+
+```java
+@ConditionalOnProperty(
+    prefix = "starter.two-factor",
+    name = "enabled",
+    havingValue = "true"
+)
+```
+
+Do not scatter feature checks throughout business logic.
+
+---
+
+# 4. Authentication
+
+Implement:
+
+* Login
+* Logout
+* Registration
+* Email verification
+* Forgot password
+* Reset password
+* Access token
+* Refresh token
+* Refresh-token rotation
+* Session/device management
+* Account activation/deactivation
+* Account locking
+* Failed-login tracking
+
+Authentication must be implemented through Spring Security.
+
+Never implement custom cryptography when a well-tested standard exists.
+
+---
+
+# 5. Password Security
+
+Passwords must NEVER be stored directly.
+
+Use:
+
+```text
+Argon2id
+```
+
+as the preferred password hashing algorithm.
+
+BCrypt may be supported as a configurable fallback.
+
+Passwords must never appear in:
+
+* Logs
+* Exceptions
+* Database audit records
+* API responses
+* Metrics
+* Traces
+
+Enforce configurable password policies:
+
+* Minimum length
+* Maximum length
+* Complexity rules if required
+* Password history if enabled
+* Common-password detection if implemented
+
+Do not impose arbitrary complexity rules that encourage weak predictable passwords unless required by policy.
+
+---
+
+# 6. JWT Security
+
+Access tokens:
+
+* Short lifetime
+* Recommended default: 10–15 minutes
+* Signed using a strong asymmetric algorithm such as RS256 or ES256
+* Include issuer
+* Include audience
+* Include subject
+* Include issued-at
+* Include expiration
+* Include unique token ID
+
+Never put sensitive information inside JWT claims.
+
+Do not store access tokens in the database.
+
+---
+
+# 7. Refresh Tokens
+
+Refresh tokens must:
+
+* Be cryptographically random
+* Have a long but limited lifetime
+* Be stored hashed in the database
+* Support revocation
+* Support rotation
+* Detect reuse
+
+Recommended flow:
+
+```text
+Login
+  ↓
+Access Token + Refresh Token
+  ↓
+Refresh
+  ↓
+Invalidate old refresh token
+  ↓
+Issue new refresh token
+  ↓
+Issue new access token
+```
+
+If an already-used refresh token is presented again:
+
+1. Consider the token family compromised.
+2. Revoke the entire token family.
+3. Revoke all related sessions where appropriate.
+4. Record a security audit event.
+5. Require the user to authenticate again.
+
+---
+
+# 8. Logout
+
+Logout must invalidate the refresh-token/session server-side.
+
+Do not rely only on deleting a JWT from the client.
+
+Support:
+
+```text
+Logout current session
+Logout all sessions
+```
+
+---
+
+# 9. Two-Factor Authentication
+
+2FA is mandatory as an available module.
+
+Initial supported method:
+
+```text
+TOTP
+```
+
+Use standard authenticator applications such as Google Authenticator, Microsoft Authenticator, Authy, 1Password, etc.
+
+Do NOT implement your own TOTP algorithm.
+
+Use a well-maintained library implementing RFC 6238.
+
+---
+
+## 9.1 2FA Enrollment
+
+Flow:
+
+```text
+Authenticated user
+        ↓
+Request 2FA enrollment
+        ↓
+Generate cryptographically secure secret
+        ↓
+Create otpauth URI
+        ↓
+Display QR code
+        ↓
+User enters TOTP code
+        ↓
+Verify code
+        ↓
+Enable 2FA
+        ↓
+Generate recovery codes
+```
+
+2FA must NOT become enabled before the initial TOTP verification succeeds.
+
+---
+
+## 9.2 TOTP Secret
+
+The TOTP secret is sensitive.
+
+Never store it in plaintext.
+
+Encrypt it at rest using authenticated encryption such as:
+
+```text
+AES-256-GCM
+```
+
+The encryption key must NOT be stored in PostgreSQL.
+
+Use an external secret-management mechanism in production:
+
+* Environment secret
+* Vault
+* Cloud KMS
+* Secret Manager
+
+Never commit encryption keys to Git.
+
+---
+
+# 9.3 Recovery Codes
+
+Generate recovery codes using a cryptographically secure random generator.
+
+Example:
+
+```text
+XXXX-XXXX-XXXX
+```
+
+Store only hashes of recovery codes.
+
+Never store plaintext recovery codes.
+
+A recovery code:
+
+* Can only be used once.
+* Must be invalidated after use.
+* Must never appear in logs.
+* Must never be returned again after initial generation.
+
+Provide an endpoint to regenerate recovery codes.
+
+Regenerating recovery codes invalidates all previous codes.
+
+---
+
+# 9.4 2FA Login Flow
+
+If 2FA is disabled:
+
+```text
+Username/password
+      ↓
+Authenticated
+      ↓
+Issue tokens
+```
+
+If 2FA is enabled:
+
+```text
+Username/password
+      ↓
+Password correct
+      ↓
+Require TOTP
+      ↓
+Verify TOTP
+      ↓
+Issue tokens
+```
+
+Do not issue normal access/refresh tokens before successful 2FA verification.
+
+The temporary authentication state must not be equivalent to a fully authenticated session.
+
+---
+
+# 9.5 2FA Brute Force Protection
+
+Rate-limit:
+
+* Login attempts
+* TOTP verification attempts
+* Password reset requests
+* 2FA enrollment verification
+* Recovery-code attempts
+
+Repeated failures should trigger progressive delays and/or temporary account/session restrictions.
+
+Never reveal whether:
+
+```text
+The username exists
+The password exists
+The 2FA configuration exists
+```
+
+through different error messages.
+
+---
+
+# 10. OAuth / Social Login
+
+OAuth providers must be independently configurable.
+
+Example:
+
+```yaml
+starter:
+  oauth:
+    enabled: true
+
+    google:
+      enabled: true
+
+    github:
+      enabled: false
+
+    microsoft:
+      enabled: true
+```
+
+Use Spring Security OAuth2 Client.
+
+Do not implement OAuth manually.
+
+Validate:
+
+* State
+* Authorization code
+* Redirect URI
+* Issuer
+* ID token signature
+* ID token claims
+* Audience
+* Nonce where applicable
+
+Never trust an email address from an OAuth provider without validating the provider identity and token.
+
+---
+
+# 11. Account Linking
+
+OAuth identities must be stored separately from users.
+
+One user may have:
+
+```text
+Google
+GitHub
+Microsoft
+```
+
+linked to the same account.
+
+Do not automatically merge accounts based only on an email address unless the identity provider's email verification and linking policy is explicitly satisfied.
+
+Account linking should require an authenticated user and an explicit linking flow.
+
+---
+
+# 12. Roles & Permissions
+
+Support:
+
+```text
+User
+  ↓
+Roles
+  ↓
+Permissions
+```
+
+A user can have multiple roles.
+
+A role can contain multiple permissions.
+
+Example:
+
+```text
+ADMIN
+ ├── USER_READ
+ ├── USER_CREATE
+ ├── USER_UPDATE
+ └── USER_DELETE
+```
+
+Do not hard-code permissions throughout controllers.
+
+Prefer:
+
+```java
+@PreAuthorize("hasAuthority('USER_DELETE')")
+```
+
+or an equivalent centralized authorization mechanism.
+
+Use least privilege.
+
+---
+
+# 13. Authorization
+
+Authentication answers:
+
+```text
+Who are you?
+```
+
+Authorization answers:
+
+```text
+What are you allowed to do?
+```
+
+Never confuse the two.
+
+Every sensitive operation must perform authorization.
+
+Never rely only on frontend authorization.
+
+The backend is always the final authority.
+
+---
+
+# 14. User Enumeration Protection
+
+These endpoints must not reveal whether an account exists:
+
+```text
+Forgot password
+Registration where appropriate
+Login
+OAuth linking
+Email verification
+```
+
+Example:
+
+Instead of:
+
+```text
+User does not exist
+```
+
+return:
+
+```text
+If the account exists, further instructions have been sent.
+```
+
+---
+
+# 15. Input Validation
+
+Validate all external input.
+
+Use Jakarta Bean Validation.
+
+Validate:
+
+* Email
+* Username
+* Password
+* UUID
+* Pagination
+* Sorting
+* Request bodies
+* Query parameters
+* Path variables
+
+Never trust frontend validation.
+
+---
+
+# 16. API Security
+
+Use:
+
+* HTTPS in production
+* Secure headers
+* CORS allowlists
+* Rate limiting
+* Request validation
+* Content-Type validation
+* Request size limits
+
+Never use:
+
+```text
+Access-Control-Allow-Origin: *
+```
+
+for authenticated production APIs.
+
+---
+
+# 17. Cookies
+
+If refresh tokens are stored in cookies:
+
+```text
+HttpOnly
+Secure
+SameSite
+```
+
+must be configured correctly.
+
+Do not expose refresh tokens to JavaScript.
+
+Cookie settings must be configurable per environment.
+
+---
+
+# 18. CSRF
+
+If authentication uses cookies, explicitly analyze CSRF protection.
+
+Do NOT blindly disable CSRF because the application is a REST API.
+
+The chosen authentication transport must determine the CSRF strategy.
+
+Document the decision.
+
+---
+
+# 19. Database Security
+
+Use PostgreSQL.
+
+Use Flyway migrations.
+
+Never use:
+
+```yaml
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: update
+```
+
+in production.
+
+Production should use:
+
+```text
+ddl-auto=validate
+```
+
+or an equivalent schema-validation strategy.
+
+Database credentials must come from environment variables or a secret manager.
+
+Never commit credentials.
+
+---
+
+# 20. JPA Security Rules
+
+Never expose JPA entities directly through REST.
+
+Use:
+
+```text
+Entity
+↓
+Service
+↓
+DTO
+↓
+Controller
+```
+
+Avoid:
+
+* EAGER relationships
+* Uncontrolled serialization
+* Bidirectional JSON recursion
+* N+1 queries
+
+Use explicit fetch strategies.
+
+---
+
+# 21. Exception Handling
+
+Use centralized exception handling.
+
+Return consistent API errors.
+
+Prefer RFC 7807 Problem Details.
+
+Never expose:
+
+* Stack traces
+* SQL errors
+* Internal class names
+* Database details
+* Secrets
+* File paths
+
+---
+
+# 22. Logging
+
+Use structured logs.
+
+Never log:
+
+* Passwords
+* Access tokens
+* Refresh tokens
+* TOTP secrets
+* Recovery codes
+* OAuth client secrets
+* Encryption keys
+* Authorization headers
+
+Security events should be logged without exposing secrets.
+
+---
+
+# 23. Audit Logging
+
+Audit:
+
+* Login success
+* Login failure
+* Logout
+* Password change
+* Password reset
+* Email verification
+* 2FA enabled
+* 2FA disabled
+* Recovery code used
+* Recovery codes regenerated
+* OAuth login
+* OAuth account linked/unlinked
+* Role changes
+* Permission changes
+* Account lock
+* Refresh-token reuse detection
+
+Audit logs must be append-oriented and protected from normal users.
+
+---
+
+# 24. Database IDs
+
+Use UUIDv7 for application-generated IDs.
+
+PostgreSQL columns should use:
+
+```sql
+UUID
+```
+
+Generate UUIDv7 in the application or through a controlled PostgreSQL extension.
+
+Do not use sequential integer IDs for externally exposed resources.
+
+---
+
+# 25. Database Design
+
+Database constraints must enforce important invariants.
+
+Do not rely exclusively on Java validation.
+
+Use:
+
+* UNIQUE constraints
+* Foreign keys
+* NOT NULL
+* CHECK constraints
+* Indexes
+
+---
+
+# 26. Testing Requirements
+
+Every security-sensitive feature must have tests.
+
+Required tests include:
+
+### Authentication
+
+* Correct credentials
+* Incorrect password
+* Unknown user
+* Locked account
+* Disabled account
+* Expired token
+* Invalid token
+
+### Refresh tokens
+
+* Valid refresh
+* Expired refresh
+* Revoked refresh
+* Rotation
+* Replay/reuse detection
+* Token-family revocation
+
+### 2FA
+
+* Enable 2FA
+* Invalid TOTP
+* Valid TOTP
+* Disable 2FA
+* Recovery code
+* Recovery code reuse
+* Recovery code regeneration
+* Brute-force protection
+
+### Authorization
+
+* Correct permission
+* Missing permission
+* Incorrect role
+* Disabled permission module
+
+### OAuth
+
+* Successful OAuth
+* Invalid state
+* Invalid token
+* Account linking
+* Unlinking
+
+Use Testcontainers with real PostgreSQL for integration tests.
+
+Do not rely only on mocked repositories.
+
+---
+
+# 27. Dependency Security
+
+Before adding any dependency:
+
+1. Verify it is actively maintained.
+2. Verify its license.
+3. Check known vulnerabilities.
+4. Prefer official Spring dependencies.
+5. Avoid unnecessary dependencies.
+
+Run dependency vulnerability scanning in CI.
+
+Recommended tools:
+
+* OWASP Dependency-Check
+* Trivy
+* GitHub Dependabot
+* Snyk
+
+---
+
+# 28. CI/CD Security
+
+CI must run:
+
+```text
+Compile
+↓
+Unit tests
+↓
+Integration tests
+↓
+Static analysis
+↓
+Dependency vulnerability scan
+↓
+Secret scan
+↓
+Build
+↓
+Container scan
+```
+
+The build must fail on configured critical security vulnerabilities.
+
+---
+
+# 29. Secrets
+
+Never hard-code:
+
+```text
+JWT secret
+JWT private key
+OAuth client secret
+Database password
+SMTP password
+TOTP encryption key
+API keys
+```
+
+Use:
+
+```text
+Environment variables
+```
+
+for local/development environments and:
+
+```text
+Vault / AWS Secrets Manager / Azure Key Vault / GCP Secret Manager
+```
+
+for production.
+
+---
+
+# 30. Docker
+
+Production containers must:
+
+* Run as non-root
+* Use minimal base images
+* Use multi-stage builds
+* Have health checks
+* Avoid embedding secrets
+* Pin important dependency versions
+* Expose only required ports
+
+---
+
+# 31. Observability
+
+Implement:
+
+* Spring Boot Actuator
+* Liveness
+* Readiness
+* Metrics
+* Micrometer
+* Prometheus support
+* Correlation/request IDs
+
+Do not expose sensitive Actuator endpoints publicly.
+
+---
+
+# 32. Configuration Validation
+
+The application must fail fast if an insecure production configuration is detected.
+
+Examples:
+
+* Missing JWT signing key
+* Weak encryption key
+* Missing database credentials
+* OAuth enabled without required credentials
+* Production using HTTP-only configuration where HTTPS is required
+* Default passwords/secrets
+
+---
+
+# 33. Production Profile
+
+Create:
+
+```text
+application.yml
+application-dev.yml
+application-test.yml
+application-prod.yml
+```
+
+Production must have secure defaults.
+
+Development conveniences must never silently carry over to production.
+
+---
+
+# 34. AI Implementation Rule
+
+Before implementing each feature:
+
+1. Explain the architecture.
+2. Identify security risks.
+3. Define the database changes.
+4. Define API contracts.
+5. Define tests.
+6. Implement.
+7. Review the implementation for security vulnerabilities.
+8. Review for race conditions.
+9. Review for authorization bypasses.
+10. Review for sensitive-data leakage.
+
+Never declare a feature complete without completing the security review.
+
+---
+
+# 35. Definition of Done
+
+A feature is complete only when:
+
+* Code is implemented.
+* Unit tests exist.
+* Integration tests exist where applicable.
+* Database migration exists.
+* API documentation is updated.
+* Security considerations are addressed.
+* Authorization is implemented.
+* Validation is implemented.
+* Logging is safe.
+* Errors are sanitized.
+* Configuration is documented.
+* Disabled-module behavior is tested.
+* No secrets are hard-coded.
+* Dependency vulnerabilities are checked.
+
+Never generate a feature and leave security/testing as "TODO".
+
+
+
+2. Recommended database architecture
+
+For the authentication system, I'd start with these core tables:
+
+users
+  │
+  ├── user_roles ── roles ── role_permissions ── permissions
+  │
+  ├── refresh_tokens
+  │
+  ├── password_reset_tokens
+  │
+  ├── email_verification_tokens
+  │
+  ├── two_factor_auth
+  │       └── two_factor_recovery_codes
+  │
+  ├── oauth_accounts
+  │
+  └── audit_logs
+
+
+
+A particularly important design decision: don't put everything into users. 2FA, OAuth, refresh sessions, recovery codes, etc. should have their own security boundaries.
+
+3. PostgreSQL schema
+
+This can be your initial V1__initial_schema.sql.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- =========================================================
+-- USERS
+-- =========================================================
+
+CREATE TABLE users (
+    id UUID PRIMARY KEY,
+
+    username VARCHAR(100) NOT NULL,
+    email VARCHAR(320) NOT NULL,
+
+    password_hash VARCHAR(255),
+
+    first_name VARCHAR(100),
+    last_name VARCHAR(100),
+
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    account_locked BOOLEAN NOT NULL DEFAULT FALSE,
+
+    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+
+    last_login_at TIMESTAMPTZ,
+
+    password_changed_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    version BIGINT NOT NULL DEFAULT 0,
+
+    CONSTRAINT uk_users_username UNIQUE (username),
+    CONSTRAINT uk_users_email UNIQUE (email),
+
+    CONSTRAINT chk_users_failed_attempts
+        CHECK (failed_login_attempts >= 0)
+);
+
+CREATE INDEX idx_users_email ON users(email);
+CREATE INDEX idx_users_username ON users(username);
+CREATE INDEX idx_users_enabled ON users(enabled);
+
+
+-- =========================================================
+-- ROLES
+-- =========================================================
+
+CREATE TABLE roles (
+    id UUID PRIMARY KEY,
+
+    name VARCHAR(100) NOT NULL,
+    description VARCHAR(500),
+
+    system_role BOOLEAN NOT NULL DEFAULT FALSE,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_roles_name UNIQUE (name)
+);
+
+
+-- =========================================================
+-- PERMISSIONS
+-- =========================================================
+
+CREATE TABLE permissions (
+    id UUID PRIMARY KEY,
+
+    name VARCHAR(150) NOT NULL,
+    description VARCHAR(500),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_permissions_name UNIQUE (name)
+);
+
+
+-- =========================================================
+-- USER ROLES
+-- =========================================================
+
+CREATE TABLE user_roles (
+    user_id UUID NOT NULL,
+    role_id UUID NOT NULL,
+
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    assigned_by UUID,
+
+    PRIMARY KEY (user_id, role_id),
+
+    CONSTRAINT fk_user_roles_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_user_roles_role
+        FOREIGN KEY (role_id)
+        REFERENCES roles(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_user_roles_assigned_by
+        FOREIGN KEY (assigned_by)
+        REFERENCES users(id)
+        ON DELETE SET NULL
+);
+
+CREATE INDEX idx_user_roles_role_id
+    ON user_roles(role_id);
+
+
+-- =========================================================
+-- ROLE PERMISSIONS
+-- =========================================================
+
+CREATE TABLE role_permissions (
+    role_id UUID NOT NULL,
+    permission_id UUID NOT NULL,
+
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (role_id, permission_id),
+
+    CONSTRAINT fk_role_permissions_role
+        FOREIGN KEY (role_id)
+        REFERENCES roles(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_role_permissions_permission
+        FOREIGN KEY (permission_id)
+        REFERENCES permissions(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX idx_role_permissions_permission_id
+    ON role_permissions(permission_id);
+
+
+-- =========================================================
+-- REFRESH TOKENS / SESSIONS
+-- =========================================================
+
+CREATE TABLE refresh_tokens (
+    id UUID PRIMARY KEY,
+
+    user_id UUID NOT NULL,
+
+    token_hash VARCHAR(255) NOT NULL,
+
+    token_family_id UUID NOT NULL,
+
+    issued_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+
+    revoked_at TIMESTAMPTZ,
+
+    replaced_by_token_id UUID,
+
+    ip_address INET,
+    user_agent TEXT,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_refresh_token_hash UNIQUE (token_hash),
+
+    CONSTRAINT fk_refresh_tokens_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_refresh_tokens_replaced_by
+        FOREIGN KEY (replaced_by_token_id)
+        REFERENCES refresh_tokens(id)
+        ON DELETE SET NULL,
+
+    CONSTRAINT chk_refresh_token_expiration
+        CHECK (expires_at > issued_at)
+);
+
+CREATE INDEX idx_refresh_tokens_user_id
+    ON refresh_tokens(user_id);
+
+CREATE INDEX idx_refresh_tokens_family_id
+    ON refresh_tokens(token_family_id);
+
+CREATE INDEX idx_refresh_tokens_expires_at
+    ON refresh_tokens(expires_at);
+
+
+-- =========================================================
+-- PASSWORD RESET TOKENS
+-- =========================================================
+
+CREATE TABLE password_reset_tokens (
+    id UUID PRIMARY KEY,
+
+    user_id UUID NOT NULL,
+
+    token_hash VARCHAR(255) NOT NULL,
+
+    expires_at TIMESTAMPTZ NOT NULL,
+
+    used_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_password_reset_token_hash
+        UNIQUE (token_hash),
+
+    CONSTRAINT fk_password_reset_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX idx_password_reset_user_id
+    ON password_reset_tokens(user_id);
+
+CREATE INDEX idx_password_reset_expires_at
+    ON password_reset_tokens(expires_at);
+
+
+-- =========================================================
+-- EMAIL VERIFICATION TOKENS
+-- =========================================================
+
+CREATE TABLE email_verification_tokens (
+    id UUID PRIMARY KEY,
+
+    user_id UUID NOT NULL,
+
+    token_hash VARCHAR(255) NOT NULL,
+
+    expires_at TIMESTAMPTZ NOT NULL,
+
+    verified_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_email_verification_token_hash
+        UNIQUE (token_hash),
+
+    CONSTRAINT fk_email_verification_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX idx_email_verification_user_id
+    ON email_verification_tokens(user_id);
+
+CREATE INDEX idx_email_verification_expires_at
+    ON email_verification_tokens(expires_at);
+
+
+-- =========================================================
+-- OAUTH ACCOUNTS
+-- =========================================================
+
+CREATE TABLE oauth_accounts (
+    id UUID PRIMARY KEY,
+
+    user_id UUID NOT NULL,
+
+    provider VARCHAR(50) NOT NULL,
+
+    provider_user_id VARCHAR(255) NOT NULL,
+
+    provider_email VARCHAR(320),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_oauth_provider_user
+        UNIQUE (provider, provider_user_id),
+
+    CONSTRAINT fk_oauth_account_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX idx_oauth_accounts_user_id
+    ON oauth_accounts(user_id);
+
+
+-- =========================================================
+-- TWO FACTOR AUTHENTICATION
+-- =========================================================
+
+CREATE TABLE two_factor_auth (
+    user_id UUID PRIMARY KEY,
+
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+
+    method VARCHAR(30) NOT NULL DEFAULT 'TOTP',
+
+    -- Encrypted AES-256-GCM value.
+    -- NEVER store plaintext TOTP secrets.
+    encrypted_secret TEXT,
+
+    enabled_at TIMESTAMPTZ,
+
+    last_used_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_two_factor_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT chk_two_factor_method
+        CHECK (method IN ('TOTP'))
+);
+
+
+-- =========================================================
+-- TWO FACTOR RECOVERY CODES
+-- =========================================================
+
+CREATE TABLE two_factor_recovery_codes (
+    id UUID PRIMARY KEY,
+
+    user_id UUID NOT NULL,
+
+    code_hash VARCHAR(255) NOT NULL,
+
+    used_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_two_factor_recovery_code
+        UNIQUE (code_hash),
+
+    CONSTRAINT fk_recovery_codes_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX idx_recovery_codes_user_id
+    ON two_factor_recovery_codes(user_id);
+
+
+-- =========================================================
+-- AUDIT LOG
+-- =========================================================
+
+CREATE TABLE audit_logs (
+    id UUID PRIMARY KEY,
+
+    user_id UUID,
+
+    event_type VARCHAR(100) NOT NULL,
+
+    success BOOLEAN NOT NULL,
+
+    ip_address INET,
+
+    user_agent TEXT,
+
+    resource_type VARCHAR(100),
+    resource_id UUID,
+
+    metadata JSONB,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_audit_logs_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE SET NULL
+);
+
+CREATE INDEX idx_audit_logs_user_id
+    ON audit_logs(user_id);
+
+CREATE INDEX idx_audit_logs_event_type
+    ON audit_logs(event_type);
+
+CREATE INDEX idx_audit_logs_created_at
+    ON audit_logs(created_at);
+
+CREATE INDEX idx_audit_logs_resource
+    ON audit_logs(resource_type, resource_id);
+4. One thing I would change from the previous design
+
+I would not make created_by / updated_by mandatory on every table.
+
+For example, requiring:
+
+created_by
+updated_by
+
+on users, refresh_tokens, password-reset tokens, etc. creates unnecessary coupling.
+
+Instead, use them only on entities where business auditing requires it.
+
+Your dedicated audit_logs table should handle security auditing.
+
+5. Important 2FA detail
+
+Your database should never look like this:
+
+two_factor_auth
+----------------
+secret = JBSWY3DPEHPK3PXP
+
+Instead:
+
+two_factor_auth
+----------------
+encrypted_secret = <AES-256-GCM encrypted value>
+
+And:
+
+two_factor_recovery_codes
+-------------------------
+code_hash
+
+The application should only decrypt the TOTP secret when it needs to validate a code.
+
+6. Recommended authentication flow
+
+Your final architecture should look roughly like this:
+
+                         ┌──────────────┐
+                         │    Client    │
+                         └──────┬───────┘
+                                │
+                                ▼
+                     ┌────────────────────┐
+                     │ Spring Security    │
+                     └─────────┬──────────┘
+                               │
+                  ┌────────────┴────────────┐
+                  │                         │
+             Password                    OAuth2
+                  │                         │
+                  └────────────┬────────────┘
+                               ▼
+                         Authentication
+                               │
+                        2FA enabled?
+                         /          \
+                       NO            YES
+                       │              │
+                       │            TOTP
+                       │              │
+                       └──────┬───────┘
+                              ▼
+                       Authorization
+                              │
+                       Roles / Permissions
+                              │
+                              ▼
+                       Access Token
+                              +
+                       Refresh Token
+7. One architectural recommendation
+
+Since your main goal is a reusable starter, I would eventually split the project into modules like:
+
+enterprise-starter/
+│
+├── starter-core
+│
+├── starter-security
+│
+├── starter-auth
+│
+├── starter-2fa
+│
+├── starter-oauth
+│
+├── starter-roles
+│
+├── starter-permissions
+│
+├── starter-audit
+│
+├── starter-mail
+│
+├── starter-autoconfigure
+│
+├── starter-bom
+│
+└── demo-application
+
+Then a project that doesn't need 2FA simply doesn't include starter-2fa, or disables it through configuration depending on how you ultimately design the starter.
+
+One particularly important design goal: don't make the modules merely "configuration flags around one giant application." Make them genuinely isolated modules with their own configuration, services, repositories, migrations, tests, and auto-configuration. That will make this starter much easier to reuse across your future projects.
+
+If you're going to have an AI build this, I'd also have it implement the project phase by phase rather than asking it to generate the whole repository in one shot. The first phases should be architecture → database → core security → authentication → refresh-token/session security → 2FA → OAuth → RBAC → hardening → integration tests.
